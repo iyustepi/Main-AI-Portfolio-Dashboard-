@@ -4,10 +4,12 @@ import { useState } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Upload, Link2, FileEdit } from 'lucide-react';
 import ManualPortfolioEntry from '@/components/ManualPortfolioEntry';
+import PlaidConnection from '@/components/PlaidConnection';
 
 export default function Home() {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [showManualEntry, setShowManualEntry] = useState(false);
+  const [showPlaidConnection, setShowPlaidConnection] = useState(false);
 
   return (
     <div className="min-h-screen flex items-start justify-center pt-32 bg-gradient-to-br from-gray-50 to-gray-100">
@@ -55,7 +57,13 @@ export default function Home() {
               </div>
             </button>
 
-            <button className="group flex items-start gap-6 p-6 border-2 border-gray-200 rounded-xl hover:border-purple-500 hover:shadow-lg transition-all duration-300">
+            <button
+              onClick={() => {
+                setIsDialogOpen(false);
+                setShowPlaidConnection(true);
+              }}
+              className="group flex items-start gap-6 p-6 border-2 border-gray-200 rounded-xl hover:border-purple-500 hover:shadow-lg transition-all duration-300"
+            >
               <div className="flex-shrink-0 w-12 h-12 bg-blue-100 rounded-lg flex items-center justify-center group-hover:bg-purple-500 transition-colors">
                 <Link2 className="w-6 h-6 text-blue-600 group-hover:text-white" />
               </div>
@@ -85,7 +93,17 @@ export default function Home() {
       </Dialog>
 
       {showManualEntry && (
-        <ManualPortfolioEntry onClose={() => setShowManualEntry(false)} />
+        <ManualPortfolioEntry
+          onClose={() => setShowManualEntry(false)}
+          onBack={() => {
+            setShowManualEntry(false);
+            setIsDialogOpen(true);
+          }}
+        />
+      )}
+
+      {showPlaidConnection && (
+        <PlaidConnection onClose={() => setShowPlaidConnection(false)} />
       )}
     </div>
   );

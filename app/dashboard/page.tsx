@@ -1,17 +1,34 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { MoreVertical } from 'lucide-react';
+import { MoreVertical, RefreshCw } from 'lucide-react';
 import MetricCard from '@/components/MetricCard';
 import PortfolioChart from '@/components/PortfolioChart';
 import HoldingsTable from '@/components/HoldingsTable';
+import RiskSignals from '@/components/RiskSignals';
+import PerformanceComparison from '@/components/PerformanceComparison';
+import EarningsCalendar from '@/components/EarningsCalendar';
+import NewsPanel from '@/components/NewsPanel';
+import DividendMetrics from '@/components/DividendMetrics';
+import Navbar from '@/components/Navbar';
+
+interface Holding {
+  symbol: string;
+  name: string;
+  marketValue: number;
+  costBasis?: number;
+  gain?: number;
+  gainPercent?: number;
+}
 
 interface PortfolioData {
   portfolioName: string;
+  portfolioId: string;
   totalValue: number;
   totalInvested: number;
   totalProfit: number;
   totalProfitPercent: number;
+  holdings: Holding[];
   categories: {
     name: string;
     value: number;
@@ -21,12 +38,17 @@ interface PortfolioData {
     allocation: number;
     itemCount: number;
   }[];
+  dataSource?: string;
+  connectionStatus?: string;
+  lastSyncedAt?: string;
 }
 
 export default function DashboardPage() {
   const [portfolioData, setPortfolioData] = useState<PortfolioData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncMessage, setSyncMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
     fetchPortfolioData();
@@ -48,6 +70,43 @@ export default function DashboardPage() {
       console.error('Portfolio fetch error:', err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleSyncPortfolio = async () => {
+    if (!portfolioData?.portfolioId) return;
+
+    setIsSyncing(true);
+    setSyncMessage(null);
+
+    try {
+      const response = await fetch('/api/plaid/sync-holdings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ portfolioId: portfolioData.portfolioId }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || 'Failed to sync portfolio');
+      }
+
+      setSyncMessage({
+        type: 'success',
+        text: data.message || 'Portfolio synced successfully!',
+      });
+
+      // Refresh portfolio data after successful sync
+      await fetchPortfolioData();
+    } catch (err: any) {
+      console.error('Sync error:', err);
+      setSyncMessage({
+        type: 'error',
+        text: err.message || 'Failed to sync portfolio',
+      });
+    } finally {
+      setIsSyncing(false);
     }
   };
 
@@ -98,17 +157,51 @@ export default function DashboardPage() {
   const mockPassiveIncomeAnnual = 4173.31;
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      <div className="max-w-7xl mx-auto px-6 py-8">
-        {/* Header */}
-        <div className="flex items-center justify-between mb-8">
-          <h1 className="text-3xl font-bold text-gray-900">{portfolioData.portfolioName}</h1>
-          <button className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
-            <MoreVertical className="w-5 h-5 text-gray-600" />
-          </button>
-        </div>
+    <>
+      <Navbar />
+      <div className="min-h-screen bg-gray-50">
+        <div className="max-w-[75%] 2xl:max-w-[1600px] mx-auto px-6 py-8">
+          {/* Header */}
+          <div className="mb-8">
+            <div className="flex items-center justify-between mb-2">
+              <h1 className="text-3xl font-bold text-gray-900">{portfolioData.portfolioName}</h1>
+              <div className="flex items-center gap-3">
+                {portfolioData.dataSource === 'plaid' && (
+                  <button
+                    onClick={handleSyncPortfolio}
+                    disabled={isSyncing}
+                    className="flex items-center gap-2 px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
+                    {isSyncing ? 'Syncing...' : 'Sync Portfolio'}
+                  </button>
+                )}
+                <button className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
+                  <MoreVertical className="w-5 h-5 text-gray-600" />
+                </button>
+              </div>
+            </div>
 
-        {/* Metrics Grid */}
+            {/* Last synced info for Plaid portfolios */}
+            {portfolioData.dataSource === 'plaid' && portfolioData.lastSyncedAt && (
+              <p className="text-sm text-gray-500">
+                Last synced: {new Date(portfolioData.lastSyncedAt).toLocaleString()}
+              </p>
+            )}
+
+            {/* Sync message */}
+            {syncMessage && (
+              <div className={`mt-3 p-3 rounded-lg ${
+                syncMessage.type === 'success'
+                  ? 'bg-green-50 text-green-700 border border-green-200'
+                  : 'bg-red-50 text-red-700 border border-red-200'
+              }`}>
+                {syncMessage.text}
+              </div>
+            )}
+          </div>
+
+        {/* Row 1: Key Metrics - EXISTING */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
           <MetricCard
             title="Value"
@@ -151,19 +244,42 @@ export default function DashboardPage() {
           />
         </div>
 
-        {/* Main Content Grid */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Portfolio Chart */}
-          <div className="lg:col-span-1">
-            <PortfolioChart categories={portfolioData.categories} />
-          </div>
-
-          {/* Holdings Table */}
+        {/* Row 2: Performance Chart & Top Movers - NEW */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
           <div className="lg:col-span-2">
-            <HoldingsTable categories={portfolioData.categories} />
+            <PerformanceComparison totalProfitPercent={portfolioData.totalProfitPercent} />
+          </div>
+          <div className="lg:col-span-1">
+            <RiskSignals
+              holdings={portfolioData.holdings}
+              categories={portfolioData.categories}
+              totalValue={portfolioData.totalValue}
+            />
           </div>
         </div>
+
+        {/* Row 3: Portfolio Chart & Holdings Table - EXISTING */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
+          <div className="lg:col-span-1">
+            <PortfolioChart holdings={portfolioData.holdings} />
+          </div>
+          <div className="lg:col-span-2">
+            <HoldingsTable holdings={portfolioData.holdings} />
+          </div>
+        </div>
+
+        {/* Row 4: Earnings Calendar & News Panel - NEW */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
+          <EarningsCalendar holdings={portfolioData.holdings} />
+          <NewsPanel holdings={portfolioData.holdings} />
+        </div>
+
+        {/* Row 5: Dividend Metrics - NEW */}
+        <div className="mb-8">
+          <DividendMetrics totalValue={portfolioData.totalValue} />
+        </div>
+        </div>
       </div>
-    </div>
+    </>
   );
 }

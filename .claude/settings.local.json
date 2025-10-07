@@ -7,7 +7,15 @@
       "Read(//c/Users/fabian.jenne/Desktop/**)",
       "WebFetch(domain:snowball-analytics.com)",
       "Bash(git remote add:*)",
-      "Bash(git branch:*)"
+      "Bash(git branch:*)",
+      "Bash(git commit:*)",
+      "Bash(curl -s \"http://localhost:3000/api/market-data/realtime?symbol=AAPL\")",
+      "Bash(curl:*)",
+      "WebSearch",
+      "WebFetch(domain:site.financialmodelingprep.com)",
+      "WebFetch(domain:plaid.com)",
+      "Bash(npm install:*)",
+      "Bash(npm run build:*)"
     ],
     "deny": [],
     "ask": []

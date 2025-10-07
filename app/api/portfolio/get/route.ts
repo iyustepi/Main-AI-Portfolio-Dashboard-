@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getBatchRealtimeQuotes } from '@/lib/market-data/market-data-service';
 
 export const runtime = 'nodejs';
 
@@ -21,6 +22,7 @@ interface Holding {
 
 interface PortfolioData {
   portfolioName: string;
+  portfolioId: string;
   totalValue: number;
   totalInvested: number;
   totalProfit: number;
@@ -36,6 +38,9 @@ interface PortfolioData {
     itemCount: number;
     holdings: Holding[];
   }[];
+  dataSource?: string;
+  connectionStatus?: string;
+  lastSyncedAt?: string;
 }
 
 // Simple categorization based on common patterns
@@ -77,6 +82,7 @@ export async function GET(request: NextRequest) {
     const airtableBaseId = process.env.AIRTABLE_BASE_ID;
     const airtablePortfoliosTable = process.env.AIRTABLE_PORTFOLIOS_TABLE || 'Portfolios';
     const airtableHoldingsTable = process.env.AIRTABLE_HOLDINGS_TABLE || 'Holdings';
+    const airtableAssetsTable = process.env.AIRTABLE_ASSETS_TABLE || 'Assets';
 
     if (!airtableToken || !airtableBaseId) {
       return NextResponse.json({ error: 'Airtable env not configured' }, { status: 500 });
@@ -116,12 +122,11 @@ export async function GET(request: NextRequest) {
     const userRecordId = user.id;
     console.log('Found user:', userRecordId, user.fields.email);
 
-    // 2) Get all portfolios for this user
-    const filterFormula = `FIND("${userRecordId}", ARRAYJOIN({user_id}, ","))`;
-    console.log('Fetching portfolios for user with formula:', filterFormula);
+    // 2) Get all portfolios and filter in code (SEARCH formula not working reliably)
+    console.log('Fetching all portfolios to filter by user...');
 
     const portfoliosRes = await fetch(
-      `${apiBase}/${encodeURIComponent(airtablePortfoliosTable)}?filterByFormula=${encodeURIComponent(filterFormula)}`,
+      `${apiBase}/${encodeURIComponent(airtablePortfoliosTable)}`,
       { headers }
     );
 
@@ -132,31 +137,27 @@ export async function GET(request: NextRequest) {
     }
 
     const portfoliosData = await portfoliosRes.json();
-    let portfolios = portfoliosData?.records || [];
+    const allPortfolios = portfoliosData?.records || [];
+
+    // Filter portfolios that have this user's record ID in the user_id linked field
+    let portfolios = allPortfolios.filter((record: AirtableRecord) => {
+      const userIdField = record.fields.user_id;
+      if (Array.isArray(userIdField)) {
+        return userIdField.includes(userRecordId);
+      }
+      return false;
+    });
+
+    console.log(`Found ${portfolios.length} portfolio(s) for user ${userRecordId}`);
 
     if (portfolios.length === 0) {
-      console.log('No portfolios found for user');
+      console.log('No portfolios found for user. User might need to create a portfolio first.');
       return NextResponse.json({ error: 'No portfolio found' }, { status: 404 });
     }
 
-    // Sort portfolios by portfolio_id (which contains timestamp) in descending order
-    // portfolio_id format: pf_1759401925953 (timestamp at the end)
-    portfolios.sort((a, b) => {
-      const aId = a.fields.portfolio_id || '';
-      const bId = b.fields.portfolio_id || '';
-      const aTimestamp = parseInt(aId.split('_')[1] || '0');
-      const bTimestamp = parseInt(bId.split('_')[1] || '0');
-      return bTimestamp - aTimestamp; // Most recent first
-    });
+    // 3) Get ALL holdings first to count which portfolio has the most data
+    console.log('Fetching all holdings to count per portfolio...');
 
-    // Get the most recent portfolio (first after sorting)
-    const portfolio = portfolios[0];
-    const portfolioRecordId = portfolio.id;
-    const portfolioName = portfolio.fields.portfolio_name || 'My Portfolio';
-
-    console.log(`Found ${portfolios.length} portfolio(s) for user. Using most recent:`, portfolioRecordId, portfolioName);
-
-    // 3) Get all holdings for this portfolio
     const holdingsRes = await fetch(
       `${apiBase}/${encodeURIComponent(airtableHoldingsTable)}`,
       { headers }
@@ -169,52 +170,161 @@ export async function GET(request: NextRequest) {
     }
 
     const holdingsData = await holdingsRes.json();
-    const allHoldings: AirtableRecord[] = holdingsData?.records || [];
+    const airtableHoldingsRecords: AirtableRecord[] = holdingsData?.records || [];
 
-    // Filter holdings that belong to this portfolio
-    const holdingRecords = allHoldings.filter(record => {
-      const portfolioIds = record.fields.portfolio_id;
-      // portfolio_id is an array of linked record IDs
-      if (Array.isArray(portfolioIds)) {
-        return portfolioIds.includes(portfolioRecordId);
-      }
-      return false;
+    console.log(`Fetched ${airtableHoldingsRecords.length} total holdings from Airtable`);
+
+    // Count holdings per portfolio
+    const holdingsCountMap = new Map<string, number>();
+    portfolios.forEach((p: AirtableRecord) => {
+      const count = airtableHoldingsRecords.filter((h: AirtableRecord) => {
+        const portfolioIds = h.fields.portfolio_id;
+        return Array.isArray(portfolioIds) && portfolioIds.includes(p.id);
+      }).length;
+      holdingsCountMap.set(p.id, count);
+      console.log(`Portfolio ${p.fields.portfolio_name} (${p.id}): ${count} holdings`);
     });
 
-    console.log(`Found ${holdingRecords.length} holdings for portfolio ${portfolioRecordId}`);
+    // Sort portfolios: prefer those with holdings, then by most recent
+    portfolios.sort((a: AirtableRecord, b: AirtableRecord) => {
+      const aCount = holdingsCountMap.get(a.id) || 0;
+      const bCount = holdingsCountMap.get(b.id) || 0;
 
-    // 4) Process holdings
+      // If one has holdings and the other doesn't, prefer the one with holdings
+      if (aCount > 0 && bCount === 0) return -1;
+      if (bCount > 0 && aCount === 0) return 1;
+
+      // Otherwise, sort by most recent (timestamp in portfolio_id)
+      const aId = a.fields.portfolio_id || '';
+      const bId = b.fields.portfolio_id || '';
+      const aTimestamp = parseInt(aId.split('_')[1] || '0');
+      const bTimestamp = parseInt(bId.split('_')[1] || '0');
+      return bTimestamp - aTimestamp;
+    });
+
+    // Get the best portfolio (first after sorting)
+    const portfolio = portfolios[0];
+    const portfolioRecordId = portfolio.id;
+    const portfolioName = portfolio.fields.portfolio_name || 'My Portfolio';
+
+    console.log(`Using portfolio: ${portfolioName} (${portfolioRecordId}) with ${holdingsCountMap.get(portfolioRecordId) || 0} holdings`);
+
+    // Filter holdings for this portfolio
+    const holdingRecords = airtableHoldingsRecords.filter(record => {
+      const portfolioIds = record.fields.portfolio_id;
+      return Array.isArray(portfolioIds) && portfolioIds.includes(portfolioRecordId);
+    });
+
+    console.log(`Holdings for ${portfolioName}:`);
+    holdingRecords.forEach(record => {
+      console.log(`  - ${record.fields.ticker_symbol}: ${record.fields.asset_name} (qty: ${record.fields.quantity}, value: $${record.fields.market_value})`);
+    });
+
+    // Fetch assets (Real Estate, Cash, etc.) for this portfolio
+    const assetsRes = await fetch(
+      `${apiBase}/${encodeURIComponent(airtableAssetsTable)}`,
+      { headers }
+    );
+
+    let assetRecords: AirtableRecord[] = [];
+    if (assetsRes.ok) {
+      const assetsData = await assetsRes.json();
+      const allAssets = assetsData?.records || [];
+      assetRecords = allAssets.filter((record: AirtableRecord) => {
+        const portfolioIds = record.fields.portfolio_id;
+        return Array.isArray(portfolioIds) && portfolioIds.includes(portfolioRecordId);
+      });
+      console.log(`Found ${assetRecords.length} assets (Real Estate, Cash, etc.)`);
+    }
+
+    // 4) Fetch current market prices for securities
+    const tickerSymbols = holdingRecords.map(r => r.fields.ticker_symbol).filter(Boolean);
+    const priceMap = new Map<string, number>();
+
+    if (tickerSymbols.length > 0) {
+      try {
+        // Fetch real-time prices from cached market data service
+        const quotes = await getBatchRealtimeQuotes(tickerSymbols);
+
+        // Build price map
+        quotes.forEach((quote) => {
+          if (quote.price) {
+            priceMap.set(quote.symbol, quote.price);
+          }
+        });
+
+        console.log(`Fetched real-time prices for ${priceMap.size} securities from cached endpoint (source: ${quotes[0]?.source || 'unknown'})`);
+      } catch (error) {
+        console.error('Error fetching real-time prices:', error);
+        // Continue with stored values if real-time fetch fails
+      }
+    }
+
+    // Process holdings (securities) with current market prices
     const holdings: Holding[] = holdingRecords.map((record) => {
       const fields = record.fields;
-      const marketValue = Number(fields.market_value) || 0;
       const quantity = Number(fields.quantity) || 0;
       const avgCost = Number(fields.average_cost_basis) || 0;
+      const tickerSymbol = fields.ticker_symbol || '';
+
+      // Use real-time price if available, otherwise fall back to stored value
+      const currentPrice = priceMap.get(tickerSymbol);
+      const marketValue = currentPrice
+        ? quantity * currentPrice
+        : (Number(fields.market_value) || 0);
+
       const costBasis = quantity * avgCost;
       const gain = marketValue - costBasis;
       const gainPercent = costBasis > 0 ? (gain / costBasis) * 100 : 0;
 
       return {
         id: record.id,
-        symbol: fields.ticker_symbol || '',
+        symbol: tickerSymbol,
         name: fields.asset_name || '',
         quantity,
         marketValue,
         costBasis,
         gain,
         gainPercent,
-        category: categorizeAsset(fields.ticker_symbol || '', fields.asset_name || ''),
+        category: categorizeAsset(tickerSymbol, fields.asset_name || ''),
       };
     });
 
-    // 5) Calculate totals
-    const totalValue = holdings.reduce((sum, h) => sum + h.marketValue, 0);
-    const totalInvested = holdings.reduce((sum, h) => sum + h.costBasis, 0);
+    // Process assets (Real Estate, Cash, etc.) and add to holdings
+    const assetHoldings: Holding[] = assetRecords.map((record) => {
+      const fields = record.fields;
+      const marketValue = Number(fields.current_value) || 0;
+      const purchasePrice = Number(fields.purchase_price) || 0;
+      const costBasis = purchasePrice || marketValue; // Use purchase price if available, otherwise current value
+      const gain = marketValue - costBasis;
+      const gainPercent = costBasis > 0 ? (gain / costBasis) * 100 : 0;
+      const assetType = fields.asset_type || 'Other';
+
+      return {
+        id: record.id,
+        symbol: assetType === 'Cash' ? '💵' : (assetType === 'Real Estate' ? '🏠' : '📊'),
+        name: fields.asset_name || '',
+        quantity: 1, // Assets are counted as single items
+        marketValue,
+        costBasis,
+        gain,
+        gainPercent,
+        category: assetType,
+      };
+    });
+
+    // Merge securities and other assets
+    const allHoldings = [...holdings, ...assetHoldings];
+
+    // 5) Calculate totals (including all asset types)
+    const totalValue = allHoldings.reduce((sum, h) => sum + h.marketValue, 0);
+    const totalInvested = allHoldings.reduce((sum, h) => sum + h.costBasis, 0);
     const totalProfit = totalValue - totalInvested;
     const totalProfitPercent = totalInvested > 0 ? (totalProfit / totalInvested) * 100 : 0;
 
-    // 6) Group by category
+    // 6) Group by category (includes all asset types)
     const categoryMap = new Map<string, Holding[]>();
-    holdings.forEach((holding) => {
+    allHoldings.forEach((holding) => {
       const existing = categoryMap.get(holding.category) || [];
       existing.push(holding);
       categoryMap.set(holding.category, existing);
@@ -241,12 +351,16 @@ export async function GET(request: NextRequest) {
 
     const portfolioData: PortfolioData = {
       portfolioName,
+      portfolioId: portfolio.fields.portfolio_id || '',
       totalValue,
       totalInvested,
       totalProfit,
       totalProfitPercent,
-      holdings,
+      holdings: allHoldings, // Return all holdings including assets
       categories,
+      dataSource: portfolio.fields.data_source,
+      connectionStatus: portfolio.fields.connection_status,
+      lastSyncedAt: portfolio.fields.last_synced_at,
     };
 
     return NextResponse.json(portfolioData);

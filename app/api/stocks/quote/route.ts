@@ -23,30 +23,30 @@ export async function GET(request: NextRequest) {
         body: text,
       });
 
-      // Fallback to Alpha Vantage for quote (GLOBAL_QUOTE)
-      const alphaKey = process.env.ALPHAVANTAGE_API_KEY;
-      if (!alphaKey) {
+      // Fallback to FMP for quote
+      const fmpKey = process.env.FMP_API_KEY;
+      if (!fmpKey) {
         return NextResponse.json(
-          { error: 'Finnhub quote failed and no Alpha Vantage key configured', status: response.status, details: response.statusText },
+          { error: 'Finnhub quote failed and no FMP key configured', status: response.status, details: response.statusText },
           { status: 502 }
         );
       }
 
       try {
-        const avUrl = `https://www.alphavantage.co/query?function=GLOBAL_QUOTE&symbol=${encodeURIComponent(symbol)}&apikey=${alphaKey}`;
-        const avRes = await fetch(avUrl);
-        if (!avRes.ok) {
-          const avText = await avRes.text();
-          console.error('Alpha Vantage quote failed', { status: avRes.status, body: avText });
-          return NextResponse.json({ error: 'Alpha Vantage quote failed' }, { status: 502 });
+        const fmpUrl = `https://financialmodelingprep.com/stable/quote?symbol=${encodeURIComponent(symbol)}&apikey=${fmpKey}`;
+        const fmpRes = await fetch(fmpUrl);
+        if (!fmpRes.ok) {
+          const fmpText = await fmpRes.text();
+          console.error('FMP quote failed', { status: fmpRes.status, body: fmpText });
+          return NextResponse.json({ error: 'FMP quote failed' }, { status: 502 });
         }
-        const avData = await avRes.json();
-        const q = avData?.['Global Quote'] || {};
+        const fmpData = await fmpRes.json();
+        const q = fmpData?.[0] || {};
         // Normalize to Finnhub-like shape: { c: current price }
-        const normalized = { c: q?.['05. price'] ? parseFloat(q['05. price']) : null };
+        const normalized = { c: q?.price || null };
         return NextResponse.json(normalized);
       } catch (fallbackErr: any) {
-        console.error('Alpha Vantage fallback error:', fallbackErr?.message || fallbackErr);
+        console.error('FMP fallback error:', fallbackErr?.message || fallbackErr);
         return NextResponse.json({ error: 'Quote failed on all providers' }, { status: 502 });
       }
     }

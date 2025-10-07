@@ -15,26 +15,26 @@ export async function GET(request: NextRequest) {
   try {
     const apiKey = process.env.FINNHUB_API_KEY || 'demo';
     const url = `https://finnhub.io/api/v1/search?q=${encodeURIComponent(query)}&token=${apiKey}`;
-    // If provider=alpha, skip straight to Alpha Vantage
-    if (provider === 'alpha') {
-      const alphaKey = process.env.ALPHAVANTAGE_API_KEY;
-      if (!alphaKey) {
-        return NextResponse.json({ error: 'Alpha Vantage key not configured' }, { status: 502 });
+    // If provider=fmp, skip straight to FMP
+    if (provider === 'fmp') {
+      const fmpKey = process.env.FMP_API_KEY;
+      if (!fmpKey) {
+        return NextResponse.json({ error: 'FMP key not configured' }, { status: 502 });
       }
-      const avUrl = `https://www.alphavantage.co/query?function=SYMBOL_SEARCH&keywords=${encodeURIComponent(query!)}&apikey=${alphaKey}`;
-      const avRes = await fetch(avUrl);
-      if (!avRes.ok) {
-        const avText = await avRes.text();
-        console.error('Alpha Vantage (forced) failed', { status: avRes.status, body: avText });
-        return NextResponse.json({ error: 'Alpha Vantage search failed' }, { status: 502 });
+      const fmpUrl = `https://financialmodelingprep.com/stable/search-name?query=${encodeURIComponent(query!)}&limit=10&apikey=${fmpKey}`;
+      const fmpRes = await fetch(fmpUrl);
+      if (!fmpRes.ok) {
+        const fmpText = await fmpRes.text();
+        console.error('FMP (forced) failed', { status: fmpRes.status, body: fmpText });
+        return NextResponse.json({ error: 'FMP search failed' }, { status: 502 });
       }
-      const avData = await avRes.json();
-      const matches = Array.isArray(avData?.bestMatches) ? avData.bestMatches : [];
+      const fmpData = await fmpRes.json();
+      const matches = Array.isArray(fmpData) ? fmpData : [];
       const normalized = matches.map((m: any) => ({
-        symbol: m?.['1. symbol'] || '',
-        description: m?.['2. name'] || '',
-        displaySymbol: m?.['1. symbol'] || '',
-        type: m?.['3. type'] || 'Equity',
+        symbol: m?.symbol || '',
+        description: m?.name || '',
+        displaySymbol: m?.symbol || '',
+        type: m?.exchange || 'Equity',
       }));
       return NextResponse.json({ result: normalized });
     }
@@ -49,34 +49,34 @@ export async function GET(request: NextRequest) {
         body: text,
       });
 
-      // Fallback to Alpha Vantage on auth or other failures
-      const alphaKey = process.env.ALPHAVANTAGE_API_KEY;
-      if (!alphaKey) {
+      // Fallback to FMP on auth or other failures
+      const fmpKey = process.env.FMP_API_KEY;
+      if (!fmpKey) {
         return NextResponse.json(
-          { error: 'Finnhub search failed and no Alpha Vantage key configured', status: response.status, details: response.statusText },
+          { error: 'Finnhub search failed and no FMP key configured', status: response.status, details: response.statusText },
           { status: 502 }
         );
       }
 
       try {
-        const avUrl = `https://www.alphavantage.co/query?function=SYMBOL_SEARCH&keywords=${encodeURIComponent(query)}&apikey=${alphaKey}`;
-        const avRes = await fetch(avUrl);
-        if (!avRes.ok) {
-          const avText = await avRes.text();
-          console.error('Alpha Vantage search failed', { status: avRes.status, body: avText });
-          return NextResponse.json({ error: 'Alpha Vantage search failed' }, { status: 502 });
+        const fmpUrl = `https://financialmodelingprep.com/stable/search-name?query=${encodeURIComponent(query)}&limit=10&apikey=${fmpKey}`;
+        const fmpRes = await fetch(fmpUrl);
+        if (!fmpRes.ok) {
+          const fmpText = await fmpRes.text();
+          console.error('FMP search failed', { status: fmpRes.status, body: fmpText });
+          return NextResponse.json({ error: 'FMP search failed' }, { status: 502 });
         }
-        const avData = await avRes.json();
-        const matches = Array.isArray(avData?.bestMatches) ? avData.bestMatches : [];
+        const fmpData = await fmpRes.json();
+        const matches = Array.isArray(fmpData) ? fmpData : [];
         const normalized = matches.map((m: any) => ({
-          symbol: m?.['1. symbol'] || '',
-          description: m?.['2. name'] || '',
-          displaySymbol: m?.['1. symbol'] || '',
-          type: m?.['3. type'] || 'Equity',
+          symbol: m?.symbol || '',
+          description: m?.name || '',
+          displaySymbol: m?.symbol || '',
+          type: m?.exchange || 'Equity',
         }));
         return NextResponse.json({ result: normalized });
       } catch (fallbackErr: any) {
-        console.error('Alpha Vantage fallback error:', fallbackErr?.message || fallbackErr);
+        console.error('FMP fallback error:', fallbackErr?.message || fallbackErr);
         return NextResponse.json({ error: 'Search failed on all providers' }, { status: 502 });
       }
     }
@@ -85,56 +85,56 @@ export async function GET(request: NextRequest) {
     // Finnhub sometimes returns { error: 'Invalid API key' } with HTTP 200
     if (data?.error) {
       console.warn('Finnhub returned logical error:', data.error);
-      const alphaKey = process.env.ALPHAVANTAGE_API_KEY;
-      if (!alphaKey) {
-        return NextResponse.json({ error: 'Finnhub error and no Alpha Vantage key configured' }, { status: 502 });
+      const fmpKey = process.env.FMP_API_KEY;
+      if (!fmpKey) {
+        return NextResponse.json({ error: 'Finnhub error and no FMP key configured' }, { status: 502 });
       }
       try {
-        const avUrl = `https://www.alphavantage.co/query?function=SYMBOL_SEARCH&keywords=${encodeURIComponent(query)}&apikey=${alphaKey}`;
-        const avRes = await fetch(avUrl);
-        if (!avRes.ok) {
-          const avText = await avRes.text();
-          console.error('Alpha Vantage search failed', { status: avRes.status, body: avText });
-          return NextResponse.json({ error: 'Alpha Vantage search failed' }, { status: 502 });
+        const fmpUrl = `https://financialmodelingprep.com/stable/search-name?query=${encodeURIComponent(query)}&limit=10&apikey=${fmpKey}`;
+        const fmpRes = await fetch(fmpUrl);
+        if (!fmpRes.ok) {
+          const fmpText = await fmpRes.text();
+          console.error('FMP search failed', { status: fmpRes.status, body: fmpText });
+          return NextResponse.json({ error: 'FMP search failed' }, { status: 502 });
         }
-        const avData = await avRes.json();
-        if (avData?.Note || avData?.Information) {
+        const fmpData = await fmpRes.json();
+        if (fmpData?.['Error Message']) {
           return NextResponse.json(
-            { error: 'Alpha Vantage rate limited', note: avData.Note || avData.Information },
+            { error: 'FMP rate limited', note: fmpData['Error Message'] },
             { status: 429 }
           );
         }
-        const matches = Array.isArray(avData?.bestMatches) ? avData.bestMatches : [];
+        const matches = Array.isArray(fmpData) ? fmpData : [];
         const normalized = matches.map((m: any) => ({
-          symbol: m?.['1. symbol'] || '',
-          description: m?.['2. name'] || '',
-          displaySymbol: m?.['1. symbol'] || '',
-          type: m?.['3. type'] || 'Equity',
+          symbol: m?.symbol || '',
+          description: m?.name || '',
+          displaySymbol: m?.symbol || '',
+          type: m?.exchange || 'Equity',
         }));
         return NextResponse.json({ result: normalized });
       } catch (fallbackErr: any) {
-        console.error('Alpha Vantage fallback error:', fallbackErr?.message || fallbackErr);
+        console.error('FMP fallback error:', fallbackErr?.message || fallbackErr);
         return NextResponse.json({ error: 'Search failed on all providers' }, { status: 502 });
       }
     }
 
-    // If Finnhub returns an empty list, attempt Alpha Vantage fallback to improve suggestions
+    // If Finnhub returns an empty list, attempt FMP fallback to improve suggestions
     if (Array.isArray(data?.result) && data.result.length === 0) {
-      const alphaKey = process.env.ALPHAVANTAGE_API_KEY;
-      if (alphaKey) {
+      const fmpKey = process.env.FMP_API_KEY;
+      if (fmpKey) {
         try {
-          const avUrl = `https://www.alphavantage.co/query?function=SYMBOL_SEARCH&keywords=${encodeURIComponent(query!)}&apikey=${alphaKey}`;
-          const avRes = await fetch(avUrl);
-          const avData = await avRes.json();
-          if (avRes.ok && Array.isArray(avData?.bestMatches)) {
-            const normalized = avData.bestMatches.map((m: any) => ({
-              symbol: m?.['1. symbol'] || '',
-              description: m?.['2. name'] || '',
-              displaySymbol: m?.['1. symbol'] || '',
-              type: m?.['3. type'] || 'Equity',
+          const fmpUrl = `https://financialmodelingprep.com/stable/search-name?query=${encodeURIComponent(query!)}&limit=10&apikey=${fmpKey}`;
+          const fmpRes = await fetch(fmpUrl);
+          const fmpData = await fmpRes.json();
+          if (fmpRes.ok && Array.isArray(fmpData)) {
+            const normalized = fmpData.map((m: any) => ({
+              symbol: m?.symbol || '',
+              description: m?.name || '',
+              displaySymbol: m?.symbol || '',
+              type: m?.exchange || 'Equity',
             }));
             return NextResponse.json(
-              debug ? { result: normalized, debug: { providerUsed: 'alpha_fallback', finnhubCount: data?.count ?? null } } : { result: normalized }
+              debug ? { result: normalized, debug: { providerUsed: 'fmp_fallback', finnhubCount: data?.count ?? null } } : { result: normalized }
             );
           }
         } catch (e) {

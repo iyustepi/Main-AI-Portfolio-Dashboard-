@@ -1,40 +1,58 @@
 'use client';
 
-interface CategoryData {
+import { useState } from 'react';
+
+interface Holding {
+  symbol: string;
   name: string;
-  value: number;
-  allocation: number;
+  marketValue: number;
 }
 
 interface PortfolioChartProps {
-  categories: CategoryData[];
+  holdings: Holding[];
 }
 
-const categoryColors: Record<string, string> = {
-  Funds: '#06B6D4', // cyan-500
-  Stocks: '#3B82F6', // blue-500
-  Cash: '#A855F7', // purple-500
-  Commodities: '#9333EA', // purple-600
-  Financials: '#22D3EE', // cyan-400
-};
+// Color palette similar to the screenshot - various shades of blue
+const colorPalette = [
+  '#1e3a8a', // blue-900
+  '#2563eb', // blue-600
+  '#3b82f6', // blue-500
+  '#60a5fa', // blue-400
+  '#93c5fd', // blue-300
+  '#06b6d4', // cyan-500
+  '#22d3ee', // cyan-400
+  '#67e8f9', // cyan-300
+];
 
-export default function PortfolioChart({ categories }: PortfolioChartProps) {
+export default function PortfolioChart({ holdings }: PortfolioChartProps) {
+  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+  const [tooltipPos, setTooltipPos] = useState({ x: 0, y: 0 });
+
   const size = 300;
   const center = size / 2;
   const radius = 120;
-  const strokeWidth = 40;
+  const strokeWidth = 45;
+
+  // Calculate total value and allocations
+  const totalValue = holdings.reduce((sum, h) => sum + h.marketValue, 0);
+
+  // Sort holdings by value (largest first) for better visualization
+  const sortedHoldings = [...holdings].sort((a, b) => b.marketValue - a.marketValue);
 
   // Calculate segments
   let currentAngle = -90; // Start at top
-  const segments = categories.map((category) => {
-    const percentage = category.allocation / 100;
+  const segments = sortedHoldings.map((holding, index) => {
+    const allocation = totalValue > 0 ? (holding.marketValue / totalValue) * 100 : 0;
+    const percentage = allocation / 100;
     const angle = percentage * 360;
     const segment = {
-      name: category.name,
-      percentage: category.allocation,
+      symbol: holding.symbol,
+      name: holding.name,
+      value: holding.marketValue,
+      percentage: allocation,
       startAngle: currentAngle,
       endAngle: currentAngle + angle,
-      color: categoryColors[category.name] || '#6B7280',
+      color: colorPalette[index % colorPalette.length],
     };
     currentAngle += angle;
     return segment;
@@ -56,23 +74,47 @@ export default function PortfolioChart({ categories }: PortfolioChartProps) {
     };
   }
 
+  const formatCurrency = (value: number) => {
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: 'USD',
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 0,
+    }).format(value);
+  };
+
   return (
-    <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
+    <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6 h-full flex flex-col">
       <h3 className="text-lg font-semibold text-gray-900 mb-6">Portfolio</h3>
 
-      <div className="flex items-center justify-center">
-        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
+      <div className="flex items-center justify-center relative flex-grow">
+        <svg
+          width={size}
+          height={size}
+          viewBox={`0 0 ${size} ${size}`}
+          onMouseLeave={() => setHoveredIndex(null)}
+        >
           {/* Draw segments */}
           {segments.map((segment, index) => (
-            <path
-              key={index}
-              d={createArc(segment.startAngle, segment.endAngle)}
-              fill="none"
-              stroke={segment.color}
-              strokeWidth={strokeWidth}
-              strokeLinecap="round"
-              className="transition-all duration-300 hover:opacity-80"
-            />
+            <g key={index}>
+              <path
+                d={createArc(segment.startAngle, segment.endAngle)}
+                fill="none"
+                stroke={segment.color}
+                strokeWidth={hoveredIndex === index ? strokeWidth + 5 : strokeWidth}
+                strokeLinecap="round"
+                className="transition-all duration-200 cursor-pointer"
+                style={{
+                  opacity: hoveredIndex === null || hoveredIndex === index ? 1 : 0.5,
+                  filter: hoveredIndex === index ? 'brightness(1.1)' : 'none'
+                }}
+                onMouseEnter={(e) => {
+                  setHoveredIndex(index);
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  setTooltipPos({ x: rect.left + rect.width / 2, y: rect.top });
+                }}
+              />
+            </g>
           ))}
 
           {/* Center circle (white background) */}
@@ -83,25 +125,21 @@ export default function PortfolioChart({ categories }: PortfolioChartProps) {
             fill="white"
           />
         </svg>
+
+        {/* Tooltip */}
+        {hoveredIndex !== null && (
+          <div className="absolute top-0 left-1/2 -translate-x-1/2 -translate-y-full mb-2 pointer-events-none z-10">
+            <div className="bg-gray-900 text-white px-3 py-2 rounded-lg shadow-lg text-sm whitespace-nowrap">
+              <div className="font-semibold">{segments[hoveredIndex].symbol}</div>
+              <div className="text-xs text-gray-300 truncate max-w-[200px]">{segments[hoveredIndex].name}</div>
+              <div className="text-xs text-gray-300 mt-1">
+                {formatCurrency(segments[hoveredIndex].value)} ({segments[hoveredIndex].percentage.toFixed(1)}%)
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* Legend */}
-      <div className="mt-6 space-y-2">
-        {categories.map((category) => (
-          <div key={category.name} className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <div
-                className="w-3 h-3 rounded-full"
-                style={{ backgroundColor: categoryColors[category.name] || '#6B7280' }}
-              />
-              <span className="text-sm text-gray-600">{category.name}</span>
-            </div>
-            <span className="text-sm font-medium text-gray-900">
-              {category.allocation.toFixed(1)}%
-            </span>
-          </div>
-        ))}
-      </div>
     </div>
   );
 }

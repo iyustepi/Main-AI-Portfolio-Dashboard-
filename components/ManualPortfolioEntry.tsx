@@ -17,6 +17,7 @@ interface Security {
 
 interface ManualPortfolioEntryProps {
   onClose: () => void;
+  onBack: () => void;
 }
 
 interface SearchResult {
@@ -26,7 +27,7 @@ interface SearchResult {
   type: string;
 }
 
-export default function ManualPortfolioEntry({ onClose }: ManualPortfolioEntryProps) {
+export default function ManualPortfolioEntry({ onClose, onBack }: ManualPortfolioEntryProps) {
   const [accountNickname, setAccountNickname] = useState('');
   const [isTaxFree, setIsTaxFree] = useState(false);
   const [securities, setSecurities] = useState<Security[]>([
@@ -115,7 +116,7 @@ export default function ManualPortfolioEntry({ onClose }: ManualPortfolioEntryPr
 
   const handleSelectStock = async (id: string, result: SearchResult) => {
     try {
-      const quoteResponse = await fetch(`/api/stocks/quote?symbol=${result.symbol}`);
+      const quoteResponse = await fetch(`/api/market-data/realtime?symbol=${result.symbol}`);
       const quoteData = await quoteResponse.json();
 
       setSecurities(securities.map(sec => {
@@ -125,7 +126,7 @@ export default function ManualPortfolioEntry({ onClose }: ManualPortfolioEntryPr
             symbol: result.symbol,
             name: result.description,
             searchQuery: `${result.description} / ${result.symbol}`,
-            price: quoteData.c || 0
+            price: quoteData.price || 0
           };
         }
         return sec;
@@ -139,9 +140,13 @@ export default function ManualPortfolioEntry({ onClose }: ManualPortfolioEntryPr
   };
 
   const handleQuantityChange = (id: string, quantity: string) => {
+    // Prevent negative values
+    const numValue = parseFloat(quantity || '0');
+    if (numValue < 0) return;
+
     setSecurities(securities.map(sec => {
       if (sec.id === id) {
-        const marketValue = sec.price > 0 ? (parseFloat(quantity || '0') * sec.price).toFixed(2) : '';
+        const marketValue = sec.price > 0 ? (numValue * sec.price).toFixed(2) : '';
         return { ...sec, quantity, marketValue };
       }
       return sec;
@@ -149,9 +154,13 @@ export default function ManualPortfolioEntry({ onClose }: ManualPortfolioEntryPr
   };
 
   const handleMarketValueChange = (id: string, marketValue: string) => {
+    // Prevent negative values
+    const numValue = parseFloat(marketValue || '0');
+    if (numValue < 0) return;
+
     setSecurities(securities.map(sec => {
       if (sec.id === id) {
-        const quantity = sec.price > 0 ? (parseFloat(marketValue || '0') / sec.price).toFixed(4) : '';
+        const quantity = sec.price > 0 ? (numValue / sec.price).toFixed(4) : '';
         return { ...sec, marketValue, quantity };
       }
       return sec;
@@ -163,7 +172,15 @@ export default function ManualPortfolioEntry({ onClose }: ManualPortfolioEntryPr
       <div className="bg-white rounded-2xl w-full max-w-4xl max-h-[90vh] overflow-y-auto">
         {/* Header */}
         <div className="sticky top-0 bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between">
-          <h2 className="text-2xl font-bold">Manually enter account securities</h2>
+          <div className="flex items-center gap-3">
+            <button
+              onClick={onBack}
+              className="text-gray-400 hover:text-gray-600 transition-colors"
+            >
+              ←
+            </button>
+            <h2 className="text-xl font-semibold">Add Securities</h2>
+          </div>
           <button onClick={onClose} className="hover:bg-gray-100 p-2 rounded-lg transition-colors">
             <X className="w-5 h-5" />
           </button>
@@ -248,6 +265,7 @@ export default function ManualPortfolioEntry({ onClose }: ManualPortfolioEntryPr
                       <label className="block text-sm text-gray-600 mb-1">Quantity *</label>
                       <Input
                         type="number"
+                        min="0"
                         placeholder="0"
                         value={security.quantity}
                         onChange={(e) => handleQuantityChange(security.id, e.target.value)}
@@ -266,6 +284,7 @@ export default function ManualPortfolioEntry({ onClose }: ManualPortfolioEntryPr
                         <span className="text-gray-500">$</span>
                         <Input
                           type="number"
+                          min="0"
                           placeholder="0"
                           value={security.marketValue}
                           onChange={(e) => handleMarketValueChange(security.id, e.target.value)}
