@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { MoreVertical, RefreshCw } from 'lucide-react';
+import { useEffect, useState, useRef } from 'react';
+import { MoreVertical, RefreshCw, ChevronDown } from 'lucide-react';
 import MetricCard from '@/components/MetricCard';
 import PortfolioChart from '@/components/PortfolioChart';
 import HoldingsTable from '@/components/HoldingsTable';
@@ -11,6 +11,7 @@ import EarningsCalendar from '@/components/EarningsCalendar';
 import NewsPanel from '@/components/NewsPanel';
 import DividendMetrics from '@/components/DividendMetrics';
 import Navbar from '@/components/Navbar';
+import CashFlowManager from '@/components/CashFlowManager';
 
 interface Holding {
   symbol: string;
@@ -41,6 +42,13 @@ interface PortfolioData {
   dataSource?: string;
   connectionStatus?: string;
   lastSyncedAt?: string;
+  availablePortfolios?: {
+    portfolioId: string;
+    portfolioName: string;
+    dataSource?: string;
+    holdingsCount: number;
+    lastUpdated?: string;
+  }[];
 }
 
 export default function DashboardPage() {
@@ -49,15 +57,63 @@ export default function DashboardPage() {
   const [error, setError] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [selectedPortfolioId, setSelectedPortfolioId] = useState<string | null>(null);
+  const [showPortfolioSelector, setShowPortfolioSelector] = useState(false);
+  const selectorRef = useRef<HTMLDivElement>(null);
+
+  // Shared state for Portfolio Chart and Holdings Table
+  const [viewLevel, setViewLevel] = useState<'categories' | 'holdings'>('categories');
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+
+  // Daily change state
+  const [dailyChange, setDailyChange] = useState<{ value: number; percent: number } | null>(null);
+
+  // IRR state
+  const [irrData, setIrrData] = useState<{
+    irr: number | null;
+    currentHoldingsIRR: number | null;
+    cashFlowsCount: number;
+    irrError: string | null;
+  } | null>(null);
+
+  // Dividend state
+  const [dividendData, setDividendData] = useState<{
+    totalAnnualIncome: number;
+    averageYield: number;
+    monthlyIncome: number;
+    dailyIncome: number;
+    dividendPayingCount: number;
+    totalHoldingsCount: number;
+  } | null>(null);
 
   useEffect(() => {
     fetchPortfolioData();
   }, []);
 
-  const fetchPortfolioData = async () => {
+  // Close dropdown when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (selectorRef.current && !selectorRef.current.contains(event.target as Node)) {
+        setShowPortfolioSelector(false);
+      }
+    };
+
+    if (showPortfolioSelector) {
+      document.addEventListener('mousedown', handleClickOutside);
+    }
+
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [showPortfolioSelector]);
+
+  const fetchPortfolioData = async (portfolioId?: string) => {
     try {
       setLoading(true);
-      const response = await fetch('/api/portfolio/get');
+      const url = portfolioId
+        ? `/api/portfolio/get?portfolioId=${portfolioId}`
+        : '/api/portfolio/get';
+      const response = await fetch(url);
 
       if (!response.ok) {
         throw new Error('Failed to fetch portfolio data');
@@ -65,12 +121,97 @@ export default function DashboardPage() {
 
       const data = await response.json();
       setPortfolioData(data);
+      setSelectedPortfolioId(data.portfolioId);
+
+      // Fetch daily change, IRR, and dividend data for this portfolio
+      fetchDailyChange(data.portfolioId);
+      fetchIRR(data.portfolioId);
+      fetchDividendData(data.portfolioId);
     } catch (err: any) {
       setError(err.message || 'An error occurred');
       console.error('Portfolio fetch error:', err);
     } finally {
       setLoading(false);
     }
+  };
+
+  const fetchDailyChange = async (portfolioId: string) => {
+    try {
+      const response = await fetch(`/api/portfolio/daily-change?portfolioId=${portfolioId}`);
+
+      if (!response.ok) {
+        console.error('Failed to fetch daily change');
+        return;
+      }
+
+      const data = await response.json();
+
+      if (data.hasData) {
+        setDailyChange({
+          value: data.dailyChange,
+          percent: data.dailyChangePercent,
+        });
+      } else {
+        // No historical data yet
+        setDailyChange(null);
+      }
+    } catch (err: any) {
+      console.error('Daily change fetch error:', err);
+      // Don't show error to user, just log it
+    }
+  };
+
+  const fetchIRR = async (portfolioId: string) => {
+    try {
+      const response = await fetch(`/api/portfolio/irr?portfolioId=${portfolioId}`);
+
+      if (!response.ok) {
+        console.error('Failed to fetch IRR');
+        return;
+      }
+
+      const data = await response.json();
+
+      setIrrData({
+        irr: data.irr,
+        currentHoldingsIRR: data.currentHoldingsIRR,
+        cashFlowsCount: data.cashFlowsCount || 0,
+        irrError: data.irrError,
+      });
+    } catch (err: any) {
+      console.error('IRR fetch error:', err);
+      // Don't show error to user, just log it
+    }
+  };
+
+  const fetchDividendData = async (portfolioId: string) => {
+    try {
+      const response = await fetch(`/api/dividend/get?portfolioId=${portfolioId}`);
+
+      if (!response.ok) {
+        console.error('Failed to fetch dividend data');
+        return;
+      }
+
+      const data = await response.json();
+
+      setDividendData({
+        totalAnnualIncome: data.totalAnnualIncome || 0,
+        averageYield: data.averageYield || 0,
+        monthlyIncome: data.monthlyIncome || 0,
+        dailyIncome: data.dailyIncome || 0,
+        dividendPayingCount: data.dividendPayingCount || 0,
+        totalHoldingsCount: data.totalHoldingsCount || 0,
+      });
+    } catch (err: any) {
+      console.error('Dividend data fetch error:', err);
+      // Don't show error to user, just log it
+    }
+  };
+
+  const handlePortfolioChange = (portfolioId: string) => {
+    setSelectedPortfolioId(portfolioId);
+    fetchPortfolioData(portfolioId);
   };
 
   const handleSyncPortfolio = async () => {
@@ -149,23 +290,65 @@ export default function DashboardPage() {
     );
   }
 
-  // Mock data for IRR and passive income (can be calculated properly later)
-  const mockIRR = 13.6;
-  const mockCurrentHoldingsIRR = 9.76;
-  const mockPassiveIncomePercent = 2.52;
-  const mockPassiveIncomeChange = 5.5;
-  const mockPassiveIncomeAnnual = 4173.31;
-
   return (
     <>
       <Navbar />
-      <div className="min-h-screen bg-gray-50">
+      <div className="min-h-screen bg-gray-50 dark:bg-gray-900">
         <div className="max-w-[75%] 2xl:max-w-[1600px] mx-auto px-6 py-8">
           {/* Header */}
           <div className="mb-8">
             <div className="flex items-center justify-between mb-2">
-              <h1 className="text-3xl font-bold text-gray-900">{portfolioData.portfolioName}</h1>
+              <div className="relative" ref={selectorRef}>
+                <button
+                  onClick={() => setShowPortfolioSelector(!showPortfolioSelector)}
+                  className="flex items-center gap-2 hover:bg-gray-100 rounded-lg px-3 py-2 transition-colors group"
+                >
+                  <h1 className="text-3xl font-bold text-gray-900 dark:text-white">{portfolioData.portfolioName}</h1>
+                  {portfolioData.availablePortfolios && portfolioData.availablePortfolios.length > 1 && (
+                    <ChevronDown className="w-5 h-5 text-gray-500 group-hover:text-gray-700 transition-transform" style={{ transform: showPortfolioSelector ? 'rotate(180deg)' : 'none' }} />
+                  )}
+                </button>
+
+                {/* Portfolio Selector Dropdown */}
+                {showPortfolioSelector && portfolioData.availablePortfolios && portfolioData.availablePortfolios.length > 1 && (
+                  <div className="absolute top-full left-0 mt-2 bg-white rounded-lg shadow-lg border border-gray-200 min-w-[300px] z-50">
+                    {portfolioData.availablePortfolios.map((portfolio) => (
+                      <button
+                        key={portfolio.portfolioId}
+                        onClick={() => {
+                          handlePortfolioChange(portfolio.portfolioId);
+                          setShowPortfolioSelector(false);
+                        }}
+                        className={`w-full text-left px-4 py-3 hover:bg-gray-50 transition-colors border-b border-gray-100 last:border-b-0 ${
+                          portfolio.portfolioId === selectedPortfolioId ? 'bg-purple-50' : ''
+                        }`}
+                      >
+                        <div className="font-semibold text-gray-900">{portfolio.portfolioName}</div>
+                        <div className="text-sm text-gray-500 flex items-center gap-2 mt-1">
+                          <span>{portfolio.holdingsCount} holdings</span>
+                          {portfolio.dataSource && (
+                            <>
+                              <span>•</span>
+                              <span className="capitalize">{portfolio.dataSource}</span>
+                            </>
+                          )}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               <div className="flex items-center gap-3">
+                {/* Cash Flow Manager */}
+                <CashFlowManager
+                  portfolioId={portfolioData.portfolioId}
+                  onUpdate={() => {
+                    // Refresh IRR when cash flows are updated
+                    fetchIRR(portfolioData.portfolioId);
+                  }}
+                />
+
                 {portfolioData.dataSource === 'plaid' && (
                   <button
                     onClick={handleSyncPortfolio}
@@ -218,29 +401,41 @@ export default function DashboardPage() {
               value: '',
               percent: portfolioData.totalProfitPercent,
             }}
-            secondaryChange={{
-              value: '-$68.48',
-              percent: 0.04,
+            secondaryChange={dailyChange ? {
+              value: formatCurrency(dailyChange.value),
+              percent: dailyChange.percent,
               label: 'daily',
-            }}
+            } : undefined}
           />
 
           <MetricCard
             title="IRR"
-            value={`${mockIRR.toFixed(1)}%`}
+            value={
+              irrData?.irr !== null && irrData?.irr !== undefined
+                ? `${irrData.irr.toFixed(1)}%`
+                : irrData?.currentHoldingsIRR !== null && irrData?.currentHoldingsIRR !== undefined
+                ? `${irrData.currentHoldingsIRR.toFixed(1)}%*`
+                : '—'
+            }
             iconColor="bg-purple-500"
-            subtitle={`${mockCurrentHoldingsIRR.toFixed(2)}% current holdings`}
+            subtitle={
+              irrData?.irr !== null && irrData?.irr !== undefined
+                ? irrData.currentHoldingsIRR !== null && irrData.currentHoldingsIRR !== undefined
+                  ? `${irrData.currentHoldingsIRR.toFixed(2)}% current holdings`
+                  : 'Current holdings IRR unavailable'
+                : irrData?.irrError || 'Add cash flows to calculate IRR'
+            }
           />
 
           <MetricCard
             title="Passive income"
-            value={`${mockPassiveIncomePercent.toFixed(2)}%`}
+            value={dividendData ? `${dividendData.averageYield.toFixed(2)}%` : '—'}
             iconColor="bg-cyan-400"
-            change={{
-              value: '',
-              percent: mockPassiveIncomeChange,
-            }}
-            subtitle={`${formatCurrency(mockPassiveIncomeAnnual)} annually`}
+            subtitle={
+              dividendData
+                ? `${formatCurrency(dividendData.totalAnnualIncome)} annually (${dividendData.dividendPayingCount}/${dividendData.totalHoldingsCount} holdings)`
+                : 'Calculating dividend income...'
+            }
           />
         </div>
 
@@ -261,10 +456,24 @@ export default function DashboardPage() {
         {/* Row 3: Portfolio Chart & Holdings Table - EXISTING */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
           <div className="lg:col-span-1">
-            <PortfolioChart holdings={portfolioData.holdings} />
+            <PortfolioChart
+              holdings={portfolioData.holdings}
+              categories={portfolioData.categories}
+              viewLevel={viewLevel}
+              setViewLevel={setViewLevel}
+              selectedCategory={selectedCategory}
+              setSelectedCategory={setSelectedCategory}
+            />
           </div>
           <div className="lg:col-span-2">
-            <HoldingsTable holdings={portfolioData.holdings} />
+            <HoldingsTable
+              holdings={portfolioData.holdings}
+              categories={portfolioData.categories}
+              viewLevel={viewLevel}
+              setViewLevel={setViewLevel}
+              selectedCategory={selectedCategory}
+              setSelectedCategory={setSelectedCategory}
+            />
           </div>
         </div>
 
@@ -276,7 +485,10 @@ export default function DashboardPage() {
 
         {/* Row 5: Dividend Metrics - NEW */}
         <div className="mb-8">
-          <DividendMetrics totalValue={portfolioData.totalValue} />
+          <DividendMetrics
+            totalValue={portfolioData.totalValue}
+            dividendData={dividendData}
+          />
         </div>
         </div>
       </div>

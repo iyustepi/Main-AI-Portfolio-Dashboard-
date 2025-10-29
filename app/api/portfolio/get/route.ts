@@ -95,6 +95,10 @@ export async function GET(request: NextRequest) {
 
     const apiBase = `https://api.airtable.com/v0/${airtableBaseId}`;
 
+    // Get optional portfolioId from query params
+    const { searchParams } = new URL(request.url);
+    const requestedPortfolioId = searchParams.get('portfolioId');
+
     // 1) Get the test user by email
     const testUserEmail = 'test.user@user.com';
     console.log('Looking for user:', testUserEmail);
@@ -202,12 +206,33 @@ export async function GET(request: NextRequest) {
       return bTimestamp - aTimestamp;
     });
 
-    // Get the best portfolio (first after sorting)
-    const portfolio = portfolios[0];
+    // Get the requested portfolio or default to the first (latest with holdings)
+    let portfolio: AirtableRecord;
+    if (requestedPortfolioId) {
+      const found = portfolios.find((p: AirtableRecord) => p.fields.portfolio_id === requestedPortfolioId);
+      if (!found) {
+        console.log(`Requested portfolio ${requestedPortfolioId} not found, using default`);
+        portfolio = portfolios[0];
+      } else {
+        portfolio = found;
+      }
+    } else {
+      portfolio = portfolios[0];
+    }
+
     const portfolioRecordId = portfolio.id;
     const portfolioName = portfolio.fields.portfolio_name || 'My Portfolio';
 
     console.log(`Using portfolio: ${portfolioName} (${portfolioRecordId}) with ${holdingsCountMap.get(portfolioRecordId) || 0} holdings`);
+
+    // Create portfolio list for selector
+    const portfolioList = portfolios.map((p: AirtableRecord) => ({
+      portfolioId: p.fields.portfolio_id || '',
+      portfolioName: p.fields.portfolio_name || 'Unnamed Portfolio',
+      dataSource: p.fields.data_source,
+      holdingsCount: holdingsCountMap.get(p.id) || 0,
+      lastUpdated: p.fields.last_updated || p.fields.import_date,
+    }));
 
     // Filter holdings for this portfolio
     const holdingRecords = airtableHoldingsRecords.filter(record => {
@@ -363,7 +388,10 @@ export async function GET(request: NextRequest) {
       lastSyncedAt: portfolio.fields.last_synced_at,
     };
 
-    return NextResponse.json(portfolioData);
+    return NextResponse.json({
+      ...portfolioData,
+      availablePortfolios: portfolioList, // Add list of all user's portfolios
+    });
   } catch (error: any) {
     console.error('Portfolio fetch error:', error?.message || error);
     return NextResponse.json({ error: 'Failed to fetch portfolio' }, { status: 500 });

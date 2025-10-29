@@ -63,8 +63,8 @@ class CacheManager {
 
   constructor(config?: Partial<CacheConfig>) {
     this.config = {
-      memoryTTL: config?.memoryTTL || 60 * 1000, // 1 minute
-      databaseTTL: config?.databaseTTL || 15 * 60 * 1000, // 15 minutes
+      memoryTTL: config?.memoryTTL || 15 * 60 * 1000, // 15 minutes
+      databaseTTL: config?.databaseTTL || 2 * 60 * 60 * 1000, // 2 hours
       maxMemorySize: config?.maxMemorySize || 1000,
     };
     this.memoryCache = new LRUCache<RealtimeQuote>(this.config.maxMemorySize);

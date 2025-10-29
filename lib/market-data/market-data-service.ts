@@ -11,7 +11,7 @@ import {
 import { formatDateYYYYMMDD, getTodayDate } from './utils';
 
 /**
- * Fetch real-time quote from external API (with fallback)
+ * Fetch real-time quote from external API (with fallback) - SINGLE SYMBOL
  */
 async function fetchQuoteFromAPI(symbol: string): Promise<RealtimeQuote | null> {
   try {
@@ -75,6 +75,57 @@ async function fetchQuoteFromAPI(symbol: string): Promise<RealtimeQuote | null> 
 }
 
 /**
+ * Fetch batch real-time quotes from FMP API (OPTIMIZED - SINGLE REQUEST)
+ */
+async function fetchBatchQuotesFromFMP(symbols: string[]): Promise<RealtimeQuote[]> {
+  const results: RealtimeQuote[] = [];
+
+  try {
+    const fmpKey = process.env.FMP_API_KEY;
+    if (!fmpKey || symbols.length === 0) {
+      return results;
+    }
+
+    // FMP supports comma-separated symbols in a single request
+    const symbolsParam = symbols.join(',');
+    const fmpUrl = `https://financialmodelingprep.com/stable/quote?symbol=${encodeURIComponent(symbolsParam)}&apikey=${fmpKey}`;
+
+    console.log(`[FMP Batch] Fetching ${symbols.length} symbols in single request`);
+    const fmpRes = await fetch(fmpUrl);
+
+    if (fmpRes.ok) {
+      const fmpData = await fmpRes.json();
+
+      if (Array.isArray(fmpData) && fmpData.length > 0) {
+        for (const quote of fmpData) {
+          const price = quote.price || null;
+          const symbol = quote.symbol;
+
+          if (price && symbol) {
+            results.push({
+              symbol,
+              price,
+              change: quote.change || null,
+              changePercent: quote.changesPercentage || null,
+              previousClose: quote.previousClose || null,
+              timestamp: new Date().toISOString(),
+              source: 'api',
+            });
+          }
+        }
+        console.log(`[FMP Batch] Successfully fetched ${results.length}/${symbols.length} quotes`);
+      }
+    } else {
+      console.error(`[FMP Batch] API request failed: ${fmpRes.status} ${fmpRes.statusText}`);
+    }
+  } catch (error) {
+    console.error(`[FMP Batch] Error fetching batch quotes:`, error);
+  }
+
+  return results;
+}
+
+/**
  * Get real-time quote with caching
  */
 export async function getRealtimeQuote(symbol: string): Promise<RealtimeQuote | null> {
@@ -96,7 +147,7 @@ export async function getRealtimeQuote(symbol: string): Promise<RealtimeQuote | 
 }
 
 /**
- * Get batch real-time quotes with caching
+ * Get batch real-time quotes with caching (OPTIMIZED - BATCH API CALLS)
  */
 export async function getBatchRealtimeQuotes(symbols: string[]): Promise<RealtimeQuote[]> {
   // Check cache for all symbols
@@ -107,21 +158,23 @@ export async function getBatchRealtimeQuotes(symbols: string[]): Promise<Realtim
 
   // If all were cached, return early
   if (symbolsToFetch.length === 0) {
+    console.log(`[Cache Hit] All ${symbols.length} symbols served from cache`);
     return Array.from(cachedResults.values());
   }
 
-  // Fetch missing quotes from API in parallel
-  const fetchPromises = symbolsToFetch.map((symbol) => fetchQuoteFromAPI(symbol));
-  const fetchedQuotes = await Promise.all(fetchPromises);
+  console.log(`[Cache Miss] Fetching ${symbolsToFetch.length}/${symbols.length} symbols from API`);
 
-  // Filter out nulls and cache the results
-  const validQuotes = fetchedQuotes.filter((q): q is RealtimeQuote => q !== null);
-  if (validQuotes.length > 0) {
-    await cacheManager.setBatchQuotes(validQuotes);
+  // OPTIMIZATION: Use single batch FMP call instead of parallel individual calls
+  const fetchedQuotes = await fetchBatchQuotesFromFMP(symbolsToFetch);
+
+  // Cache the results
+  if (fetchedQuotes.length > 0) {
+    await cacheManager.setBatchQuotes(fetchedQuotes);
   }
 
   // Combine cached and fetched results
-  const allQuotes = [...Array.from(cachedResults.values()), ...validQuotes];
+  const allQuotes = [...Array.from(cachedResults.values()), ...fetchedQuotes];
+  console.log(`[Total] Returning ${allQuotes.length} quotes (${cachedResults.size} cached + ${fetchedQuotes.length} fetched)`);
   return allQuotes;
 }
 

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { AlertTriangle, Shield, PieChart, TrendingUp } from 'lucide-react';
+import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 
 interface Holding {
   symbol: string;
@@ -150,14 +151,16 @@ export default function RiskSignals({ holdings, categories, totalValue }: RiskSi
   }
 
   return (
-    <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6 h-full flex flex-col">
-      <div className="mb-6">
-        <h3 className="text-lg font-semibold text-gray-900">Risk Signals</h3>
-      </div>
-
-      <div className="space-y-4 flex-grow">
+    <Card className="h-full">
+      <CardHeader className="flex items-center gap-2 space-y-0 py-4 sm:flex-row">
+        <div className="grid flex-1 gap-1 text-center sm:text-left">
+          <CardTitle>Risk Signals</CardTitle>
+        </div>
+      </CardHeader>
+      <CardContent className="px-2 pt-2 sm:px-6 sm:pt-4 flex flex-col flex-1">
+        <div className="space-y-4 flex-grow">
         {/* Portfolio Volatility */}
-        <div className="p-4 bg-gray-50 rounded-lg border border-gray-200">
+          <div className="p-4 bg-gray-50 rounded-lg border border-gray-200">
           <div className="flex items-center justify-between mb-2">
             <div className="flex items-center gap-2">
               <TrendingUp className="w-4 h-4 text-gray-600" />
@@ -173,14 +176,14 @@ export default function RiskSignals({ holdings, categories, totalValue }: RiskSi
               {riskMetrics.volatilityLevel}
             </span>
           </div>
-          <div className="text-2xl font-bold text-gray-900 mb-1">
+          <div className="text-2xl font-semibold text-gray-800 mb-1">
             {riskMetrics.volatility.toFixed(2)}%
           </div>
           <p className="text-xs text-gray-600">Average daily price movement</p>
         </div>
 
         {/* Diversification Score */}
-        <div className="p-4 bg-gray-50 rounded-lg border border-gray-200">
+          <div className="p-4 bg-gray-50 rounded-lg border border-gray-200">
           <div className="flex items-center justify-between mb-2">
             <div className="flex items-center gap-2">
               <PieChart className="w-4 h-4 text-gray-600" />
@@ -198,14 +201,14 @@ export default function RiskSignals({ holdings, categories, totalValue }: RiskSi
               {riskMetrics.diversificationLevel}
             </span>
           </div>
-          <div className="text-2xl font-bold text-gray-900 mb-1">
+          <div className="text-2xl font-semibold text-gray-800 mb-1">
             {riskMetrics.diversificationScore}/100
           </div>
           <p className="text-xs text-gray-600">Based on {holdings.length} holdings</p>
         </div>
 
         {/* Concentration Risk */}
-        <div className="p-4 bg-gray-50 rounded-lg border border-gray-200">
+          <div className="p-4 bg-gray-50 rounded-lg border border-gray-200">
           <div className="flex items-center justify-between mb-2">
             <div className="flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 text-gray-600" />
@@ -221,32 +224,27 @@ export default function RiskSignals({ holdings, categories, totalValue }: RiskSi
               {riskMetrics.largestHoldingPercent > 25 ? 'High' : riskMetrics.largestHoldingPercent > 15 ? 'Medium' : 'Low'}
             </span>
           </div>
-          <div className="space-y-2">
-            <div>
+            <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-xs text-gray-600">Largest holding</span>
+                <span className="text-xs text-gray-600">
+                  Largest holding: <span className="text-gray-500">{riskMetrics.largestHoldingName}</span>
+                </span>
                 <span className="text-sm font-bold text-gray-900">
                   {riskMetrics.largestHoldingPercent.toFixed(1)}%
                 </span>
               </div>
-              <p className="text-xs text-gray-500 truncate">{riskMetrics.largestHoldingName}</p>
-            </div>
-            <div className="pt-2 border-t border-gray-200">
               <div className="flex items-center justify-between">
-                <span className="text-xs text-gray-600">Top sector</span>
+                <span className="text-xs text-gray-600">
+                  Top sector: <span className="text-gray-500">{riskMetrics.largestSectorName}</span>
+                </span>
                 <span className="text-sm font-bold text-gray-900">
                   {riskMetrics.largestSectorPercent.toFixed(1)}%
                 </span>
               </div>
-              <p className="text-xs text-gray-500 truncate">{riskMetrics.largestSectorName}</p>
             </div>
-          </div>
         </div>
-      </div>
-
-      <div className="mt-4 pt-4 border-t border-gray-100">
-        <p className="text-xs text-gray-400 text-center">Risk metrics update in real-time</p>
-      </div>
-    </div>
+        </div>
+      </CardContent>
+    </Card>
   );
 }

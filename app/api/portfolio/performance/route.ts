@@ -164,6 +164,8 @@ export async function GET(request: NextRequest) {
     const airtablePortfoliosTable = process.env.AIRTABLE_PORTFOLIOS_TABLE || 'Portfolios';
     const airtableHoldingsTable = process.env.AIRTABLE_HOLDINGS_TABLE || 'Holdings';
     const airtableUsersTable = process.env.AIRTABLE_USERS_TABLE || 'Users';
+    const airtableHoldingsHistoryTable = process.env.AIRTABLE_HOLDINGS_HISTORY_TABLE || 'Holdings_History';
+    const airtablePortfolioValueHistoryTable = process.env.AIRTABLE_PORTFOLIO_VALUE_HISTORY_TABLE || 'Portfolio_Value_History';
 
     if (!airtableToken || !airtableBaseId) {
       return NextResponse.json({ error: 'Airtable env not configured' }, { status: 500 });
@@ -265,8 +267,155 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'No holdings found' }, { status: 404 });
     }
 
+    // Fetch Portfolio_Value_History data for this portfolio
+    const portfolioValueHistoryRes = await fetch(
+      `${apiBase}/${encodeURIComponent(airtablePortfolioValueHistoryTable)}`,
+      { headers }
+    );
+
+    let portfolioValueHistoryRecords: AirtableRecord[] = [];
+    if (portfolioValueHistoryRes.ok) {
+      const portfolioValueHistoryData = await portfolioValueHistoryRes.json();
+      const allPortfolioValueRecords = portfolioValueHistoryData?.records || [];
+
+      // Filter records for this portfolio
+      portfolioValueHistoryRecords = allPortfolioValueRecords.filter((record: AirtableRecord) => {
+        const linkedPortfolioIds = record.fields.portfolio_id;
+        if (Array.isArray(linkedPortfolioIds)) {
+          return linkedPortfolioIds.includes(portfolioRecordId);
+        }
+        return false;
+      });
+
+      console.log(`Found ${portfolioValueHistoryRecords.length} portfolio value history records`);
+    }
+
     // Get date range
     const { startDate, endDate } = getDateRange(timeRange);
+
+    // If we have Portfolio_Value_History data from Yodlee, use it directly (more accurate!)
+    if (portfolioValueHistoryRecords.length > 0) {
+      console.log('Using Portfolio_Value_History data from Yodlee for performance calculation');
+
+      // Extract portfolio values by date
+      const portfolioValueByDate = new Map<string, number>();
+      portfolioValueHistoryRecords.forEach((record) => {
+        const date = record.fields.date;
+        const value = Number(record.fields.total_value) || 0;
+
+        if (date && value > 0 && date >= startDate && date <= endDate) {
+          portfolioValueByDate.set(date, value);
+        }
+      });
+
+      // Fetch SPY data for benchmark comparison
+      const spyData = await getHistoricalOHLCV('SPY', startDate, endDate);
+
+      let spyPrices: Array<{ date: string; close: number }> = [];
+
+      if (!spyData || spyData.length === 0) {
+        // Try to backfill from FMP
+        console.log('No SPY data found. Attempting to backfill from FMP...');
+        const backfilled = await backfillHistoricalData('SPY', startDate, endDate);
+
+        if (backfilled) {
+          const spyDataArray = await getHistoricalOHLCV('SPY', startDate, endDate);
+          if (spyDataArray && spyDataArray.length > 0) {
+            spyPrices = spyDataArray.map((d) => ({ date: d.date, close: d.close }));
+          }
+        }
+
+        // If still no data, use mock data
+        if (spyPrices.length === 0) {
+          console.warn('Unable to fetch S&P 500 data - using simulated benchmark data');
+          spyPrices = generateMockSPYData(startDate, endDate);
+        }
+      } else {
+        spyPrices = spyData.map((d) => ({ date: d.date, close: d.close }));
+      }
+
+      // Get all dates from SPY data
+      const allDates = spyPrices.map((d) => d.date).sort();
+
+      // Find dates that exist in both datasets
+      const commonDates = allDates.filter(date => portfolioValueByDate.has(date));
+
+      if (commonDates.length === 0) {
+        console.warn('No overlapping dates between portfolio history and SPY data');
+        // Fall through to the reconstruction method below
+      } else {
+        const firstDate = commonDates[0];
+        const lastDate = commonDates[commonDates.length - 1];
+
+        const portfolioStartValue = portfolioValueByDate.get(firstDate) || 0;
+        const portfolioEndValue = portfolioValueByDate.get(lastDate) || 0;
+        const portfolioReturn =
+          portfolioStartValue > 0
+            ? ((portfolioEndValue - portfolioStartValue) / portfolioStartValue) * 100
+            : 0;
+
+        const spyStartPrice = spyPrices.find((d) => d.date === firstDate)?.close || 0;
+        const spyEndPrice = spyPrices.find((d) => d.date === lastDate)?.close || 0;
+        const sp500Return =
+          spyStartPrice > 0 ? ((spyEndPrice - spyStartPrice) / spyStartPrice) * 100 : 0;
+
+        // Generate chart data (normalized to 100 at start)
+        const chartData: PerformanceDataPoint[] = commonDates.map((date) => {
+          const portfolioValue = portfolioValueByDate.get(date) || portfolioStartValue;
+          const spyPrice = spyPrices.find((d) => d.date === date)?.close || spyStartPrice;
+
+          const portfolioNormalized =
+            portfolioStartValue > 0
+              ? 100 + ((portfolioValue - portfolioStartValue) / portfolioStartValue) * 100
+              : 100;
+
+          const sp500Normalized =
+            spyStartPrice > 0 ? 100 + ((spyPrice - spyStartPrice) / spyStartPrice) * 100 : 100;
+
+          return {
+            date,
+            portfolio: portfolioNormalized,
+            sp500: sp500Normalized,
+          };
+        });
+
+        console.log(`Performance calculated from Portfolio_Value_History: Portfolio ${portfolioReturn.toFixed(2)}%, S&P 500 ${sp500Return.toFixed(2)}%`);
+
+        return NextResponse.json({
+          portfolioReturn,
+          sp500Return,
+          chartData,
+          days: commonDates.length,
+        });
+      }
+    }
+
+    // Fallback: Reconstruct portfolio value from individual holdings + prices
+    console.log('No Portfolio_Value_History data available - reconstructing from holdings');
+
+    // Fetch Holdings_History data for this portfolio
+    const historyRes = await fetch(
+      `${apiBase}/${encodeURIComponent(airtableHoldingsHistoryTable)}`,
+      { headers }
+    );
+
+    let holdingsHistoryRecords: AirtableRecord[] = [];
+    if (historyRes.ok) {
+      const historyData = await historyRes.json();
+      const allHistoryRecords = historyData?.records || [];
+
+      // Filter history records that belong to holdings in this portfolio
+      const holdingIds = holdingRecords.map(h => h.id);
+      holdingsHistoryRecords = allHistoryRecords.filter((record: AirtableRecord) => {
+        const linkedHoldingIds = record.fields.holding_id;
+        if (Array.isArray(linkedHoldingIds)) {
+          return linkedHoldingIds.some(id => holdingIds.includes(id));
+        }
+        return false;
+      });
+
+      console.log(`Found ${holdingsHistoryRecords.length} historical snapshots for ${holdingRecords.length} holdings`);
+    }
 
     // Fetch historical data for all holdings
     const symbols = holdingRecords.map((r) => r.fields.ticker_symbol).filter(Boolean);
@@ -339,6 +488,31 @@ export async function GET(request: NextRequest) {
       }
     }
 
+    // Build a map of historical quantities: date -> holdingId -> quantity
+    const historicalQuantitiesMap = new Map<string, Map<string, number>>();
+    holdingsHistoryRecords.forEach((historyRecord) => {
+      const snapshotDate = historyRecord.fields.snapshot_date;
+      const linkedHoldingIds = historyRecord.fields.holding_id;
+      const quantity = Number(historyRecord.fields.quantity) || 0;
+
+      if (snapshotDate && Array.isArray(linkedHoldingIds) && linkedHoldingIds.length > 0) {
+        const holdingId = linkedHoldingIds[0]; // Holdings_History links to a single holding
+
+        if (!historicalQuantitiesMap.has(snapshotDate)) {
+          historicalQuantitiesMap.set(snapshotDate, new Map());
+        }
+
+        historicalQuantitiesMap.get(snapshotDate)!.set(holdingId, quantity);
+      }
+    });
+
+    const hasHistoricalData = historicalQuantitiesMap.size > 0;
+    if (hasHistoricalData) {
+      console.log(`Using Holdings_History data for ${historicalQuantitiesMap.size} dates`);
+    } else {
+      console.log('No historical quantity data available - using current holdings quantities');
+    }
+
     // Calculate portfolio value over time
     const portfolioValueByDate = new Map<string, number>();
 
@@ -351,10 +525,20 @@ export async function GET(request: NextRequest) {
 
       holdingRecords.forEach((holding) => {
         const symbol = holding.fields.ticker_symbol;
-        const quantity = Number(holding.fields.quantity) || 0;
+        const holdingId = holding.id;
+
+        // Try to get historical quantity for this date, otherwise use current quantity
+        let quantity: number;
+        if (hasHistoricalData && historicalQuantitiesMap.has(date)) {
+          quantity = historicalQuantitiesMap.get(date)!.get(holdingId) || 0;
+        } else {
+          // Fall back to current quantity
+          quantity = Number(holding.fields.quantity) || 0;
+        }
+
         const historicalPrices = historicalDataMap.get(symbol);
 
-        if (historicalPrices) {
+        if (historicalPrices && quantity > 0) {
           // Find the price for this date (or closest previous date)
           const priceData = historicalPrices.find((p) => p.date === date);
           if (priceData) {

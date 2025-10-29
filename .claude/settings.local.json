@@ -15,7 +15,11 @@
       "WebFetch(domain:site.financialmodelingprep.com)",
       "WebFetch(domain:plaid.com)",
       "Bash(npm install:*)",
-      "Bash(npm run build:*)"
+      "Bash(npm run build:*)",
+      "WebFetch(domain:developer.yodlee.com)",
+      "Bash(taskkill:*)",
+      "Bash(netstat:*)",
+      "Bash(findstr:*)"
     ],
     "deny": [],
     "ask": []

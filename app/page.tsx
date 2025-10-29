@@ -4,12 +4,12 @@ import { useState } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Upload, Link2, FileEdit } from 'lucide-react';
 import ManualPortfolioEntry from '@/components/ManualPortfolioEntry';
-import PlaidConnection from '@/components/PlaidConnection';
+import BrokerageConnection from '@/components/BrokerageConnection';
 
 export default function Home() {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [showManualEntry, setShowManualEntry] = useState(false);
-  const [showPlaidConnection, setShowPlaidConnection] = useState(false);
+  const [showBrokerageConnection, setShowBrokerageConnection] = useState(false);
 
   return (
     <div className="min-h-screen flex items-start justify-center pt-32 bg-gradient-to-br from-gray-50 to-gray-100">
@@ -20,8 +20,11 @@ export default function Home() {
             tailored AI optimization
           </span>
         </h1>
-        <p className="text-xl text-gray-700 mb-20">
+        <p className="text-xl text-gray-700 mb-6">
           Optimize your investment portfolio with AI-powered insights
+        </p>
+        <p className="text-lg text-gray-600 mb-14">
+          📊 Access historical data • 🔄 Auto-sync • 🔒 Bank-level security
         </p>
 
         <button
@@ -36,6 +39,20 @@ export default function Home() {
           </span>
           <div className="absolute inset-0 rounded-2xl bg-white opacity-0 group-hover:opacity-20 transition-opacity duration-300"></div>
         </button>
+
+        {/* Profile button → goes directly to dashboard for test user */}
+        <div className="mt-6">
+          <a
+            href="/dashboard"
+            className="inline-flex items-center gap-2 px-6 py-3 border-2 border-purple-600 text-purple-600 rounded-xl font-semibold hover:bg-purple-50 transition-all"
+            title="Open demo user's portfolio"
+          >
+            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5.121 17.804A13.937 13.937 0 0112 15c2.5 0 4.847.655 6.879 1.804M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
+            </svg>
+            Profile
+          </a>
+        </div>
       </div>
 
       <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
@@ -60,16 +77,19 @@ export default function Home() {
             <button
               onClick={() => {
                 setIsDialogOpen(false);
-                setShowPlaidConnection(true);
+                setShowBrokerageConnection(true);
               }}
-              className="group flex items-start gap-6 p-6 border-2 border-gray-200 rounded-xl hover:border-purple-500 hover:shadow-lg transition-all duration-300"
+              className="group relative flex items-start gap-6 p-6 border-2 border-purple-300 rounded-xl hover:border-purple-500 hover:shadow-lg transition-all duration-300 bg-purple-50"
             >
-              <div className="flex-shrink-0 w-12 h-12 bg-blue-100 rounded-lg flex items-center justify-center group-hover:bg-purple-500 transition-colors">
-                <Link2 className="w-6 h-6 text-blue-600 group-hover:text-white" />
+              <div className="absolute top-3 right-3 bg-green-500 text-white text-xs font-bold px-2 py-1 rounded">
+                RECOMMENDED
+              </div>
+              <div className="flex-shrink-0 w-12 h-12 bg-purple-100 rounded-lg flex items-center justify-center group-hover:bg-purple-500 transition-colors">
+                <Link2 className="w-6 h-6 text-purple-600 group-hover:text-white" />
               </div>
               <div className="text-left">
                 <h3 className="text-xl font-semibold mb-2">Connect to Your Portfolio</h3>
-                <p className="text-gray-600">Link your existing brokerage account securely</p>
+                <p className="text-gray-600">Link your brokerage account & access historical data</p>
               </div>
             </button>
 
@@ -102,8 +122,8 @@ export default function Home() {
         />
       )}
 
-      {showPlaidConnection && (
-        <PlaidConnection onClose={() => setShowPlaidConnection(false)} />
+      {showBrokerageConnection && (
+        <BrokerageConnection onClose={() => setShowBrokerageConnection(false)} />
       )}
     </div>
   );

@@ -19,6 +19,7 @@ const AIRTABLE_TOKEN = process.env.AIRTABLE_TOKEN;
 const AIRTABLE_BASE_ID = process.env.AIRTABLE_BASE_ID;
 const AIRTABLE_PORTFOLIOS_TABLE = process.env.AIRTABLE_PORTFOLIOS_TABLE || 'Portfolios';
 const AIRTABLE_HOLDINGS_TABLE = process.env.AIRTABLE_HOLDINGS_TABLE || 'Holdings';
+const AIRTABLE_ASSETS_TABLE = process.env.AIRTABLE_ASSETS_TABLE || 'Assets';
 
 interface PlaidHolding {
   account_id: string;
@@ -35,6 +36,21 @@ interface PlaidSecurity {
   name: string;
   type: string;
   close_price?: number;
+}
+
+// Helper function to determine if a security is a tradeable security or other asset
+function isTradeableSecurity(securityType: string): boolean {
+  const tradeableTypes = ['equity', 'etf', 'mutual fund', 'fixed income'];
+  return tradeableTypes.includes(securityType.toLowerCase());
+}
+
+// Map Plaid security type to Airtable asset type
+function mapToAssetType(securityType: string): string {
+  const type = securityType.toLowerCase();
+  if (type === 'cash') return 'Cash';
+  if (type === 'cryptocurrency') return 'Cryptocurrency';
+  if (type === 'derivative') return 'Derivative';
+  return 'Other';
 }
 
 export async function POST(request: NextRequest) {
@@ -92,6 +108,7 @@ export async function POST(request: NextRequest) {
 
     const { holdings, securities, accounts } = holdingsResponse.data;
 
+    // Log Plaid response data
     console.log('Plaid returned:', {
       holdingsCount: holdings.length,
       securitiesCount: securities.length,
@@ -105,25 +122,57 @@ export async function POST(request: NextRequest) {
       securitiesMap.set(security.security_id, security as PlaidSecurity);
     });
 
-    // Transform and save holdings to Airtable
-    const holdingsToSave = holdings.map((holding: PlaidHolding) => {
+    // Separate holdings into securities (stocks, ETFs, etc.) and other assets (cash, crypto, etc.)
+    const securitiesToSave: any[] = [];
+    const assetsToSave: any[] = [];
+
+    holdings.forEach((holding: PlaidHolding) => {
       const security = securitiesMap.get(holding.security_id);
 
-      return {
-        fields: {
-          portfolio_id: [portfolioRecord.id], // Linked record
-          ticker_symbol: security?.ticker_symbol || 'N/A',
-          asset_name: security?.name || 'Unknown',
-          quantity: holding.quantity,
-          market_value: holding.institution_value,
-          average_cost_basis: holding.cost_basis || null,
-          last_updated: new Date().toISOString().split('T')[0], // Date only format
-          data_source: 'plaid',
-        },
-      };
+      if (!security) {
+        console.warn(`Security not found for holding ${holding.security_id}`);
+        return;
+      }
+
+      const isSecurityType = isTradeableSecurity(security.type);
+
+      if (isSecurityType) {
+        // Save to Holdings table
+        securitiesToSave.push({
+          fields: {
+            holding_id: `hd_${Math.random().toString(36).slice(2)}`,
+            portfolio_id: [portfolioRecord.id],
+            ticker_symbol: security.ticker_symbol || 'N/A',
+            asset_name: security.name || 'Unknown',
+            quantity: holding.quantity,
+            market_value: holding.institution_value,
+            average_cost_basis: holding.cost_basis || null,
+            last_updated: new Date().toISOString().split('T')[0],
+            data_source: 'plaid',
+          },
+        });
+      } else {
+        // Save to Assets table
+        assetsToSave.push({
+          fields: {
+            asset_id: `asset_${Math.random().toString(36).slice(2)}`,
+            portfolio_id: [portfolioRecord.id],
+            asset_type: mapToAssetType(security.type),
+            asset_name: security.name || 'Unknown',
+            current_value: holding.institution_value,
+            purchase_price: holding.cost_basis || null,
+            quantity: holding.quantity,
+            plaid_security_id: security.security_id,
+            last_updated: new Date().toISOString().split('T')[0],
+            data_source: 'plaid',
+          },
+        });
+      }
     });
 
-    console.log('Holdings to save sample:', JSON.stringify(holdingsToSave.slice(0, 2), null, 2));
+    console.log(`Plaid data separated: ${securitiesToSave.length} securities, ${assetsToSave.length} other assets`);
+    console.log('Securities sample:', JSON.stringify(securitiesToSave.slice(0, 2), null, 2));
+    console.log('Assets sample:', JSON.stringify(assetsToSave.slice(0, 2), null, 2));
 
     // Delete existing holdings for this portfolio (to avoid duplicates)
     // Use the portfolio record ID to filter linked records
@@ -155,42 +204,105 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Save new holdings in batches of 10 (Airtable limit)
+    // Save new securities to Holdings table in batches of 10 (Airtable limit)
     const savedHoldings = [];
-    console.log(`Attempting to save ${holdingsToSave.length} holdings to Airtable...`);
+    console.log(`Attempting to save ${securitiesToSave.length} securities to Holdings table...`);
 
-    for (let i = 0; i < holdingsToSave.length; i += 10) {
-      const batch = holdingsToSave.slice(i, i + 10);
+    for (let i = 0; i < securitiesToSave.length; i += 10) {
+      const batch = securitiesToSave.slice(i, i + 10);
 
-      try {
-        console.log(`Saving batch ${i / 10 + 1}, size: ${batch.length}`);
+      console.log(`Saving securities batch ${i / 10 + 1}, size: ${batch.length}`);
 
-        const createResponse = await fetch(existingHoldingsUrl, {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${AIRTABLE_TOKEN}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ records: batch }),
-        });
+      const createResponse = await fetch(existingHoldingsUrl, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${AIRTABLE_TOKEN}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ records: batch }),
+      });
 
-        const createData = await createResponse.json();
+      const createData = await createResponse.json();
 
-        if (!createResponse.ok) {
-          console.error(`Failed to save holdings batch ${i / 10 + 1}:`, JSON.stringify(createData, null, 2));
-        } else {
-          console.log(`Saved batch ${i / 10 + 1}: ${createData.records?.length || 0} holdings`);
-        }
+      if (!createResponse.ok) {
+        const errorMsg = `Failed to save securities batch ${i / 10 + 1}`;
+        console.error(errorMsg, JSON.stringify(createData, null, 2));
+        throw new Error(`${errorMsg}: ${createData.error?.message || JSON.stringify(createData.error) || 'Unknown error'}`);
+      }
 
-        if (createData.records) {
-          savedHoldings.push(...createData.records);
-        }
-      } catch (error: any) {
-        console.error(`Exception saving batch ${i / 10 + 1}:`, error.message);
+      console.log(`Saved securities batch ${i / 10 + 1}: ${createData.records?.length || 0} holdings`);
+
+      if (createData.records) {
+        savedHoldings.push(...createData.records);
       }
     }
 
-    console.log(`Total saved holdings: ${savedHoldings.length}`);
+    console.log(`Total saved securities: ${savedHoldings.length}`);
+
+    // Delete existing Plaid assets for this portfolio (to avoid duplicates)
+    const existingAssetsUrl = `https://api.airtable.com/v0/${AIRTABLE_BASE_ID}/${AIRTABLE_ASSETS_TABLE}`;
+    const existingAssetsResponse = await fetch(
+      `${existingAssetsUrl}?filterByFormula=AND(SEARCH("${portfolioRecord.id}", ARRAYJOIN({portfolio_id})), {data_source}='plaid')`,
+      {
+        headers: {
+          'Authorization': `Bearer ${AIRTABLE_TOKEN}`,
+          'Content-Type': 'application/json',
+        },
+      }
+    );
+
+    const existingAssetsData = await existingAssetsResponse.json();
+
+    if (existingAssetsData.records && existingAssetsData.records.length > 0) {
+      console.log(`Deleting ${existingAssetsData.records.length} existing Plaid assets`);
+      // Delete in batches of 10 (Airtable limit)
+      const assetRecordIds = existingAssetsData.records.map((r: any) => r.id);
+      for (let i = 0; i < assetRecordIds.length; i += 10) {
+        const batch = assetRecordIds.slice(i, i + 10);
+        const deleteUrl = `${existingAssetsUrl}?${batch.map((id: string) => `records[]=${id}`).join('&')}`;
+        await fetch(deleteUrl, {
+          method: 'DELETE',
+          headers: {
+            'Authorization': `Bearer ${AIRTABLE_TOKEN}`,
+          },
+        });
+      }
+    }
+
+    // Save new assets to Assets table in batches of 10 (Airtable limit)
+    const savedAssets = [];
+    console.log(`Attempting to save ${assetsToSave.length} assets to Assets table...`);
+
+    for (let i = 0; i < assetsToSave.length; i += 10) {
+      const batch = assetsToSave.slice(i, i + 10);
+
+      console.log(`Saving assets batch ${i / 10 + 1}, size: ${batch.length}`);
+
+      const createResponse = await fetch(existingAssetsUrl, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${AIRTABLE_TOKEN}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ records: batch }),
+      });
+
+      const createData = await createResponse.json();
+
+      if (!createResponse.ok) {
+        const errorMsg = `Failed to save assets batch ${i / 10 + 1}`;
+        console.error(errorMsg, JSON.stringify(createData, null, 2));
+        throw new Error(`${errorMsg}: ${createData.error?.message || JSON.stringify(createData.error) || 'Unknown error'}`);
+      }
+
+      console.log(`Saved assets batch ${i / 10 + 1}: ${createData.records?.length || 0} assets`);
+
+      if (createData.records) {
+        savedAssets.push(...createData.records);
+      }
+    }
+
+    console.log(`Total saved assets: ${savedAssets.length}`);
 
     // Update portfolio's last_synced_at timestamp
     await fetch(`${airtableUrl}/${portfolioRecord.id}`, {
@@ -210,8 +322,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       success: true,
       holdingsCount: savedHoldings.length,
+      assetsCount: savedAssets.length,
       accounts: accounts.length,
-      message: `Successfully synced ${savedHoldings.length} holdings from ${accounts.length} account(s)`,
+      message: `Successfully synced ${savedHoldings.length} securities and ${savedAssets.length} other assets from ${accounts.length} account(s)`,
     });
   } catch (error: any) {
     console.error('Error syncing holdings:', error);
